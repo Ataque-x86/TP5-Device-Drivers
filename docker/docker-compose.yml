@@ -1,0 +1,16 @@
+services:
+
+  ataque_x86_app:
+
+    build: .
+
+    container_name: ataque_x86_app
+
+    stdin_open: true
+    tty: true
+
+    volumes:
+      - ../user:/app/user
+
+    devices:
+      - /dev/ataque_x86:/dev/ataque_x86
