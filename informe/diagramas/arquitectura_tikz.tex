@@ -1,0 +1,66 @@
+
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  >=Stealth,
+  title/.style={font=\bfseries\small\sffamily},
+  bx/.style={
+    draw=#1!55, fill=#1!4, rounded corners=3pt,
+    align=center, font=\sffamily, inner sep=6pt
+  },
+  bx/.default=codeviolet,
+  darr/.style={->, >=Stealth, thick, codeviolet!55},
+  carr/.style={->, >=Stealth, thick, dashed, codeblue!65},
+]
+
+% ============== HARDWARE ==============
+\node[title, text=codeviolet!70] at (7, 0) {HARDWARE (Raspberry Pi 3)};
+
+\node[bx, minimum width=3.4cm, minimum height=0.9cm] (gpio17) at (3.5, -1.2)
+  {GPIO17\\[-1pt] \footnotesize Se\~{n}al digital 0/1};
+\node[bx, minimum width=3.4cm, minimum height=0.9cm] (gpio27) at (10.5, -1.2)
+  {GPIO27\\[-1pt] \footnotesize Se\~{n}al digital 0/1};
+
+% ============== KERNEL SPACE ==============
+\node[title, text=codeblue!70] at (7, -2.5) {KERNEL SPACE};
+
+\node[bx=codeblue, minimum width=4.2cm, minimum height=1.2cm] (timer) at (3.5, -3.8)
+  {\textbf{Timer} (1 segundo)\\[-1pt] \footnotesize lee GPIO17 y GPIO27\\[-1pt] \footnotesize incrementa timestamp};
+
+\node[bx=codeblue, minimum width=5.6cm, minimum height=1.2cm] (dev) at (10, -3.8)
+  {\textbf{\texttt{/dev/ataquex86}}\\[-1pt] \footnotesize \texttt{read} $\rightarrow$ \texttt{"timestamp,valor"}\\[-1pt] \footnotesize \texttt{write} $\rightarrow$ selecciona canal 1 \textbar{} 2};
+
+% ============== USER SPACE ==============
+\node[title, text=codeviolet!70] at (7, -5.4) {USER SPACE};
+
+\node[bx, minimum width=5cm, minimum height=1.2cm] (thread) at (3.5, -6.7)
+  {\textbf{Hilo de adquisici\'{o}n}\\[-1pt] \footnotesize \texttt{read()} cada 1s\\[-1pt] \footnotesize buffer circular (60 muestras)};
+
+\node[bx, minimum width=5.6cm, minimum height=1.2cm] (flask) at (10, -6.7)
+  {\textbf{Flask} \hspace{2pt} \textbar{} \hspace{2pt} \textbf{HTTP :5000}\\[-1pt] \footnotesize \texttt{GET /api/samples} \hspace{3pt} \texttt{POST /api/channel}\\[-1pt] \footnotesize \texttt{GET /api/events} \hspace{3pt} \textbar{} \hspace{3pt} Modo demo};
+
+% ============== CLIENTE ==============
+\node[title, text=codeblue!70] at (7, -8.4) {CLIENTE};
+
+\node[bx=codeblue, minimum width=10cm, minimum height=1cm] (web) at (7, -9.6)
+  {\textbf{Navegador web} \hspace{6pt}\textbar{}\hspace{6pt}
+   Gr\'{a}fico digital en tiempo real
+   \hspace{6pt}\textbar{}\hspace{6pt}
+   Selector de canal
+   \hspace{6pt}\textbar{}\hspace{6pt}
+   Registro de eventos};
+
+% ============== DATA ARROWS ==============
+\draw[darr] (gpio17.south)  -- (gpio17.south  |- timer.north);
+\draw[darr] (gpio27.south)  -- (gpio27.south  |- timer.north);
+\draw[darr] (dev.south)     -- (dev.south |- thread.north);
+\draw[darr] (thread.east)   -- (flask.west);
+\draw[darr] (flask.south)   -- (flask.south |- web.north);
+
+% ============== CONTROL ARROW (single segment, clean) ==============
+\draw[carr, rounded corners=6pt]
+  (web.east) -- ++(0.8,0) |- (flask.east)
+  node[pos=0.5, right=4pt, font=\footnotesize\sffamily, text=codeblue!70, align=left]
+  {POST /api/channel};
+
+\end{tikzpicture}%
+}

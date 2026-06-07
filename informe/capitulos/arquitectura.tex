@@ -1,0 +1,96 @@
+\section{Separación en capas}
+
+El sistema está dividido en dos capas principales:
+
+\textbf{Kernel Space:} En \tech{kernel space} se ejecuta el módulo \texttt{ataquex86\_driver.ko}, responsable de configurar los \tech{GPIO}, adquirir muestras y exponer un dispositivo de caracteres.
+
+\textbf{User Space:} En \tech{user space} se ejecuta una aplicación \tech{Flask} que lee el dispositivo, mantiene un buffer de muestras y sirve una interfaz web.
+
+\section{Comunicación entre capas}
+
+La comunicación entre ambas capas se realiza mediante el archivo especial:
+
+\begin{codebox}
+/dev/ataquex86
+\end{codebox}
+
+Desde el punto de vista de la aplicación, el \tech{driver} se comporta como un archivo, ya que se puede leer con \texttt{read()} y escribir con \texttt{write()}. Desde el punto de vista del \tech{kernel}, esas operaciones son despachadas hacia las funciones registradas en la estructura \texttt{file\_operations}.
+
+El siguiente diagrama resume la separación entre \tech{kernel space}, \tech{user space} y las señales físicas conectadas a la \tech{Raspberry}:
+
+\vspace{2em}
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.96\textwidth]{img/arquitectura_mermaid.png}
+	\caption{Arquitectura general del sistema.}
+\end{figure}
+
+\newpage
+
+\section{Flujo de datos}
+
+El flujo completo del sistema es el siguiente:
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{\textwidth}{L{3.2cm}Y}
+\toprule
+\textbf{Etapa} & \textbf{Descripción} \\
+\midrule
+Señales externas & Dos entradas digitales conectadas a \tech{GPIO17} y \tech{GPIO27}. \\
+Driver & El módulo lee ambos \tech{GPIO} cada un segundo mediante un temporizador del \tech{kernel}. \\
+Dispositivo & El valor del canal activo queda disponible en \texttt{/dev/ataquex86}. \\
+Aplicación Flask & Lee periódicamente el dispositivo y parsea el formato \texttt{timestamp,valor}. \\
+Navegador & Muestra el gráfico digital, estado del dispositivo, canal activo y eventos. \\
+\bottomrule
+\end{tabularx}
+\caption{Flujo de datos del sistema.}
+\end{table}
+
+\section{Plataforma validada}
+
+La prueba final se realizó sobre una \tech{Raspberry Pi 3} ejecutando \tech{Debian GNU/Linux} para \tech{Raspberry Pi}, con \tech{kernel} \texttt{6.12.34+rpt-rpi-v8} y arquitectura \texttt{aarch64}. La placa se accedió remotamente por \tech{SSH} a través de \tech{Tailscale}.
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{\textwidth}{L{4cm}Y}
+\toprule
+\textbf{Elemento} & \textbf{Valor observado} \\
+\midrule
+Host & \texttt{raspberrypi} \\
+Versión del Kernel& \texttt{6.12.34+rpt-rpi-v8} \\
+Arquitectura & \texttt{aarch64} \\
+IP por Tailscale & \texttt{100.102.115.33} \\
+IP en red local & \texttt{192.168.2.201} \\
+Servidor web de la App de usuario& \texttt{0.0.0.0:5000} \\
+\bottomrule
+\end{tabularx}
+\caption{Plataforma utilizada para la validación.}
+\end{table}
+
+En la placa se verificó el enlace \texttt{/lib/modules/\$(uname -r)/build} hacia los \tech{headers} correctos y se validó que el módulo cargado fuera compatible con el \tech{kernel} en ejecución. Este punto es importante porque los módulos de \tech{kernel} deben coincidir con la versión de \tech{kernel}, la arquitectura y el \texttt{vermagic} del sistema objetivo.
+
+\section{Contrato de comunicación}
+
+El contrato del dispositivo fue definido de forma textual para facilitar pruebas con comandos de shell y para simplificar la aplicación web.
+
+Una lectura sobre \texttt{/dev/ataquex86} devuelve:
+
+\begin{codebox}
+timestamp,valor
+\end{codebox}
+
+Por ejemplo:
+
+\begin{codebox}
+42,1
+\end{codebox}
+
+El primer campo representa los segundos transcurridos desde la carga del módulo. El segundo campo representa el valor lógico de la señal seleccionada. Como las señales son digitales, los valores posibles son \texttt{0} y \texttt{1}.
+
+La selección del canal se realiza escribiendo sobre el mismo archivo:
+
+\begin{codebox}
+echo 1 > /dev/ataquex86   # selecciona GPIO17
+echo 2 > /dev/ataquex86   # selecciona GPIO27
+\end{codebox}

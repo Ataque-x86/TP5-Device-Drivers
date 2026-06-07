@@ -1,0 +1,199 @@
+\section{Criterio de validación}
+
+La verificación experimental se realizó sobre la \tech{Raspberry Pi 3} accedida por \tech{SSH} mediante \tech{Tailscale}. A diferencia de la sección anterior, en esta etapa ya no se buscó demostrar cómo se construyó el módulo, sino comprobar que el artefacto generado en la PC \tech{x86\_64} podía ejecutarse en la arquitectura objetivo y que el \tech{driver} cumplía el contrato esperado desde \tech{user space}.
+
+La validación se dividió en dos partes. Primero se verificó la compatibilidad del módulo de \tech{kernel}: transferencia, carga, aparición en \texttt{lsmod}, creación del dispositivo y coincidencia del \texttt{vermagic}. Luego se verificó el funcionamiento del \tech{driver}: lectura de muestras, escritura para selección de canal, integración con la aplicación \tech{Flask} y adquisición de señales físicas conectadas a los pines \tech{GPIO17} y \tech{GPIO27}.
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{\textwidth}{L{4.2cm}Y}
+\toprule
+\textbf{Prueba} & \textbf{Resultado observado} \\
+\midrule
+Transferencia del módulo & El archivo \texttt{ataquex86\_driver.ko} fue copiado desde la PC anfitriona hacia \texttt{/tmp} en la \tech{Raspberry}. \\
+Carga en kernel objetivo & \texttt{insmod} cargó el módulo, \texttt{lsmod} lo listó como \texttt{ataquex86\_driver} y se creó \texttt{/dev/ataquex86}. \\
+Compatibilidad de versión & \texttt{modinfo} mostró \texttt{vermagic} igual a \texttt{6.12.34+rpt-rpi-v8 ... aarch64}, coincidente con \texttt{uname -r}. \\
+Lectura manual & \texttt{cat /dev/ataquex86} devolvió muestras con formato \texttt{timestamp,valor}. \\
+Selección de canal & Las escrituras \texttt{echo 1} y \texttt{echo 2} seleccionaron \tech{GPIO17} y \tech{GPIO27}. \\
+Aplicación web & La interfaz \tech{Flask} leyó el dispositivo en modo real y cambió el canal activo mediante escrituras al \tech{CDD}. \\
+Señales físicas & Se observaron capturas de un pulsador y de un tren de pulsos generado desde \tech{GPIO22} de la placa. \\
+\bottomrule
+\end{tabularx}
+\caption{Resumen de la validación experimental.}
+\end{table}
+
+\section{Verificación del módulo en la arquitectura objetivo}
+
+El primer paso consistió en transferir el módulo compilado en la PC \tech{x86\_64} hacia la \tech{Raspberry}. En la misma captura se verificó el entorno objetivo: host \texttt{raspberrypi}, arquitectura \texttt{aarch64} y \tech{kernel} \texttt{6.12.34+rpt-rpi-v8}.
+
+\begin{codebox}[language=bash]
+$ scp driver/ataquex86_driver.ko \
+>   gastpi@100.102.115.33:/tmp/ataquex86_driver.ko
+
+$ ssh gastpi@100.102.115.33
+$ uname -a
+$ ls -l /tmp/ataquex86_driver.ko
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/verification_module_01.png}
+	\caption{Transferencia del módulo compilado hacia la Raspberry Pi.}
+\end{figure}
+
+Luego se cargó el módulo con \texttt{insmod}. Antes de hacerlo se intentó remover una instancia previa con \texttt{rmmod}, para evitar confundir la prueba con un módulo ya cargado. Después de la carga, \texttt{lsmod} mostró \texttt{ataquex86\_driver}, \texttt{/dev/ataquex86} apareció como dispositivo de caracteres y \texttt{dmesg} registró la inicialización del \tech{driver}.
+
+\begin{codebox}[language=bash]
+$ sudo rmmod ataquex86_driver 2>/dev/null || true
+$ sudo insmod /tmp/ataquex86_driver.ko
+
+$ lsmod | grep ataquex86
+$ ls -l /dev/ataquex86
+$ dmesg | tail -n 20
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.74\textwidth]{img/verification_module_02.png}
+	\caption{Carga del módulo, creación del dispositivo y mensajes de inicialización.}
+\end{figure}
+
+Finalmente se verificó la compatibilidad del módulo con el \tech{kernel} objetivo. El campo \texttt{vermagic} informado por \texttt{modinfo} coincidió con la salida de \texttt{uname -r}; además, el sufijo \texttt{aarch64} confirmó que el módulo no correspondía a la arquitectura de la PC anfitriona, sino a la arquitectura de la \tech{Raspberry}.
+
+\begin{codebox}[language=bash]
+$ modinfo /tmp/ataquex86_driver.ko | sed -n '1,25p'
+$ uname -r
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.86\textwidth]{img/verification_module_03.png}
+	\caption{Verificación de vermagic compatible con el kernel objetivo.}
+\end{figure}
+
+Con estas pruebas quedó validado que el módulo compilado en la PC \tech{x86\_64} fue aceptado por el \tech{kernel} real de la \tech{Raspberry Pi 3}.
+
+\section{Verificación funcional del driver}
+
+Una vez cargado el módulo, se modificaron los permisos del dispositivo para simplificar la prueba de laboratorio y permitir lecturas y escrituras desde el usuario normal. Luego se realizaron lecturas manuales con \texttt{cat}. Cada lectura devolvió una línea con el formato definido por el \tech{driver}:
+
+\begin{codebox}
+timestamp,valor
+\end{codebox}
+
+El primer campo corresponde al contador temporal interno y el segundo al valor lógico leído en el canal activo.
+
+\begin{codebox}[language=bash]
+$ sudo chmod 666 /dev/ataquex86
+$ ls -l /dev/ataquex86
+
+$ cat /dev/ataquex86
+$ cat /dev/ataquex86
+$ cat /dev/ataquex86
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.84\textwidth]{img/verification_01.png}
+	\caption{Lecturas manuales desde el dispositivo de caracteres.}
+\end{figure}
+
+Después se verificó la operación de escritura. La aplicación de usuario cambia de canal escribiendo \texttt{1} o \texttt{2} en \texttt{/dev/ataquex86}; por eso se probó el mismo contrato manualmente con \texttt{echo}. Los mensajes del \tech{kernel} confirmaron que el \tech{driver} recibió \texttt{write()} y seleccionó el canal correspondiente.
+
+\begin{codebox}[language=bash]
+$ echo 1 > /dev/ataquex86
+$ cat /dev/ataquex86
+
+$ echo 2 > /dev/ataquex86
+$ cat /dev/ataquex86
+
+$ dmesg | tail -n 20
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.72\textwidth]{img/verification_02.png}
+	\caption{Cambio manual hacia GPIO27 mediante escritura en el dispositivo.}
+\end{figure}
+
+También se comprobó el retorno a \tech{GPIO17}. Esta segunda escritura permite confirmar que el canal activo no queda fijo y que el mecanismo de selección funciona en ambos sentidos.
+
+\begin{codebox}[language=bash]
+$ echo 1 > /dev/ataquex86
+$ cat /dev/ataquex86
+
+$ dmesg | tail -n 20
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.72\textwidth]{img/verification_03.png}
+	\caption{Cambio manual hacia GPIO17 y lectura posterior.}
+\end{figure}
+
+\section{Validación con la aplicación web}
+
+Luego se ejecutó la aplicación \tech{Flask} en la \tech{Raspberry}. Para la prueba se usó un entorno virtual de \tech{Python} y se levantó el servidor en el puerto \texttt{5000}, escuchando en todas las interfaces de red. Esto permitió acceder desde la PC mediante la IP de \tech{Tailscale} o mediante la IP local de la placa.
+
+\begin{codebox}[language=bash]
+$ cd ~/ataquex86-user
+$ python3 -m venv .venv
+$ . .venv/bin/activate
+$ pip install -r requirements.txt
+
+$ PORT=5000 python3 ataque_x86_app.py
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.86\textwidth]{img/verification_05.png}
+	\caption{Ejecución de la aplicación Flask en la Raspberry Pi.}
+\end{figure}
+
+Con la interfaz abierta se observó adquisición en vivo desde \texttt{/dev/ataquex86}. La pantalla muestra el dispositivo activo, la frecuencia de muestreo de \SI{1}{\hertz}, el canal seleccionado y el log de eventos con muestras sucesivas. En esta etapa ya no se usó el modo de demostración: la aplicación estaba leyendo el dispositivo real expuesto por el módulo.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=\textwidth]{img/verification_06.png}
+	\caption{Aplicación web leyendo el canal GPIO17 desde el driver real.}
+\end{figure}
+
+Al seleccionar el segundo canal desde la interfaz, la aplicación reinició la captura y escribió en el dispositivo para solicitar el cambio. La interfaz reflejó el nuevo canal activo como \tech{GPIO27}; además, el log de eventos registró el cambio de canal y las nuevas muestras.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=\textwidth]{img/verification_08.png}
+	\caption{Aplicación web luego de cambiar el canal activo a GPIO27.}
+\end{figure}
+
+El \texttt{dmesg} de la \tech{Raspberry} confirmó que el cambio realizado desde la interfaz llegó al \tech{driver} como una operación \texttt{write()} y que el módulo seleccionó \tech{GPIO27}. Esto valida la ruta completa de control: navegador, aplicación \tech{Flask}, archivo de dispositivo y función \texttt{write} del \tech{CDD}.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.74\textwidth]{img/verification_09.png}
+	\caption{Registro del kernel del cambio de canal solicitado desde la aplicación.}
+\end{figure}
+
+\section{Validación con señales físicas}
+
+Finalmente se conectaron señales digitales reales a las entradas configuradas. Primero se validó el caso de un pulsador. La captura muestra un único pulso sostenido dentro de la ventana temporal de sesenta muestras, comportamiento esperable para una entrada accionada manualmente durante un intervalo corto.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=\textwidth]{img/verification_10.jpeg}
+	\caption{Pulso generado por un pulsador medido desde la aplicación web.}
+\end{figure}
+
+Luego se generó un tren de pulsos usando el pin \tech{GPIO22} de la placa como fuente de señal. Esa salida se conectó a una de las entradas medidas por el \tech{driver}, y en la interfaz se observaron múltiples transiciones rápidas entre \texttt{0} y \texttt{1}. Esta prueba permitió verificar que el \tech{driver} no solo expone valores constantes, sino que propaga cambios reales de nivel lógico hacia la aplicación.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=\textwidth]{img/verification_11.jpeg}
+	\caption{Tren de pulsos generado con GPIO22 y medido desde la aplicación web.}
+\end{figure}
+
+\section{Limitaciones}
+
+La prueba se realizó con una \tech{Raspberry Pi 3} ejecutando \texttt{6.12.34+rpt-rpi-v8}. El mapeo global usado por el \tech{driver} para \tech{BCM GPIO17} y \tech{BCM GPIO27} depende del \tech{kernel} y del controlador \tech{GPIO} expuesto por la distribución. Si se cambia de placa, \tech{kernel} o imagen de sistema, debe revisarse nuevamente el mapeo antes de cargar el módulo.
+
+El permiso \texttt{chmod 666 /dev/ataquex86} se usó solo como simplificación de laboratorio. En una instalación más prolija convendría definir una regla de \tech{udev} o un grupo de usuarios con permisos sobre el dispositivo. Del mismo modo, la aplicación \tech{Flask} se ejecutó manualmente para la demostración y no como servicio permanente del sistema.

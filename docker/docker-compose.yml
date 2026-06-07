@@ -1,10 +1,10 @@
 services:
 
-  ataque_x86_app:
+  ataquex86_app:
 
     build: .
 
-    container_name: ataque_x86_app
+    container_name: ataquex86_app
 
     stdin_open: true
     tty: true
@@ -13,4 +13,9 @@ services:
       - ../user:/app/user
 
     devices:
-      - /dev/ataque_x86:/dev/ataque_x86
+      - /dev/ataquex86:/dev/ataquex86
+
+    ports:
+      - "5000:5000"
+
+    command: python /app/user/ataque_x86_app.py

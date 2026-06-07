@@ -1,0 +1,38 @@
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ECECFF", "primaryTextColor": "#20242A", "primaryBorderColor": "#9370DB", "lineColor": "#3F4652", "clusterBkg": "#EEF1F4", "clusterBorder": "#8E96A3", "fontFamily": "IBM Plex Sans, Arial, sans-serif"}}}%%
+flowchart LR
+    subgraph hardware["Señales físicas"]
+        direction TB
+        signal1["GPIO17<br/>entrada digital"]
+        signal2["GPIO27<br/>entrada digital"]
+    end
+
+    subgraph kernel["Kernel space"]
+        direction LR
+        gpio["GPIO<br/>Raspberry Pi 3"]
+        timer["Timer<br/>1 muestra/s"]
+        driver["ataquex86_driver.ko<br/>lectura y selección"]
+        device["/dev/ataquex86<br/>char device"]
+    end
+
+    subgraph user["User space"]
+        direction LR
+        flask["Flask<br/>hilo de adquisición"]
+        buffer["Buffer<br/>60 muestras"]
+        browser["Interfaz web<br/>gráfico y eventos"]
+    end
+
+    signal1 --> gpio
+    signal2 --> gpio
+    gpio --> timer
+    timer --> driver
+    driver --> device
+    device -- "read()" --> flask
+    flask -- "write()" --> device
+    flask --> buffer
+    buffer --> browser
+
+    classDef nodeStyle fill:#ECECFF,stroke:#9370DB,stroke-width:1px,color:#20242A;
+    class signal1,signal2,gpio,timer,driver,device,flask,buffer,browser nodeStyle;
+    style hardware fill:#F3F4F6,stroke:#9AA2AD,stroke-width:1px,color:#20242A
+    style kernel fill:#EEF1F4,stroke:#8E96A3,stroke-width:1px,color:#20242A
+    style user fill:#EEF1F4,stroke:#8E96A3,stroke-width:1px,color:#20242A

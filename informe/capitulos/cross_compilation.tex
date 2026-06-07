@@ -1,0 +1,194 @@
+\section{Objetivo de la compilación cruzada}
+
+El enunciado pide compilar el módulo de \tech{kernel} para una \tech{Raspberry}, pero el desarrollo se realizó desde una PC \tech{x86\_64}. Por lo tanto, el objetivo de esta etapa fue generar el archivo \texttt{ataquex86\_driver.ko} en la máquina anfitriona, pero con formato, arquitectura y metadatos compatibles con el \tech{kernel} real de la placa.
+
+En un módulo de \tech{kernel} no alcanza con usar un compilador \tech{ARM64}. El binario también debe coincidir con la versión exacta del \tech{kernel} objetivo, porque el cargador de módulos valida el campo \texttt{vermagic}. Por este motivo, antes de compilar se relevó la arquitectura y la versión del \tech{kernel} instalado en la \tech{Raspberry Pi 3}.
+
+\begin{codebox}[language=bash]
+$ ssh gastpi@100.102.115.33 '
+>   hostname
+>   uname -m
+>   uname -r
+>   uname -a
+> '
+\end{codebox}
+
+La placa informó arquitectura \tech{aarch64} y \tech{kernel} \texttt{6.12.34+rpt-rpi-v8}. Ese valor se tomó como referencia obligatoria para toda la compilación.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_01.png}
+	\caption{Identificación de arquitectura y versión del kernel objetivo.}
+\end{figure}
+
+\section{Identificación del paquete de kernel}
+
+Luego se consultó el paquete instalado en la \tech{Raspberry}. Esta verificación permitió conocer que el binario de \tech{kernel} provenía del paquete \texttt{linux-image-6.12.34+rpt-rpi-v8}, generado desde el paquete fuente \texttt{linux}, versión \texttt{6.12.34-1+rpt1\textasciitilde bookworm}.
+
+\begin{codebox}[language=bash]
+$ ssh gastpi@100.102.115.33 \
+>   'apt-cache show linux-image-6.12.34+rpt-rpi-v8 | sed -n "1,80p"'
+\end{codebox}
+
+Con esta información se evitó compilar contra una rama genérica del repositorio de \tech{Raspberry Pi Linux}. La compilación debía usar el código fuente correspondiente al paquete que produjo el \tech{kernel} instalado en la placa.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_02.png}
+	\caption{Consulta del paquete Debian asociado al kernel instalado.}
+\end{figure}
+
+\section{Obtención del código fuente}
+
+Como el índice actual de \tech{apt} ya no ofrecía esa versión exacta mediante \texttt{apt source}, se descargaron manualmente los archivos del paquete fuente desde el repositorio oficial de \tech{Raspberry Pi}. Se obtuvieron el archivo \texttt{.dsc}, el código original y el paquete Debian con los parches.
+
+\begin{codebox}[language=bash]
+$ cd ~/college/computer_systems/labs/TP5-Device-Drivers
+$ mkdir -p .kernel-source/pkg
+$ cd .kernel-source/pkg
+
+$ BASE=https://archive.raspberrypi.com/debian/pool/main/l/linux
+$ curl -fLO "$BASE/linux_6.12.34.orig.tar.xz"
+$ curl -fLO "$BASE/linux_6.12.34-1+rpt1~bookworm.debian.tar.xz"
+$ curl -fLO "$BASE/linux_6.12.34-1+rpt1~bookworm.dsc"
+
+$ ls -lh linux_6.12.34*
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_03.png}
+	\caption{Descarga del paquete fuente del kernel 6.12.34 de Raspberry Pi.}
+\end{figure}
+
+Después se extrajo el paquete fuente con \texttt{dpkg-source}. En esta etapa se aplicaron los parches del paquete Debian, incluyendo el parche específico de \tech{Raspberry Pi}.
+
+\begin{codebox}[language=bash]
+$ cd ~/college/computer_systems/labs/TP5-Device-Drivers/.kernel-source/pkg
+$ dpkg-source -x linux_6.12.34-1+rpt1~bookworm.dsc \
+>   ../linux-6.12.34-rpt
+
+$ cd ..
+$ ls -ld linux-6.12.34-rpt
+$ ls -l linux-6.12.34-rpt/Makefile
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_04.png}
+	\caption{Extracción del árbol fuente del kernel con los parches Debian/Raspberry aplicados.}
+\end{figure}
+
+\section{Configuración del árbol de kernel}
+
+Para preparar el árbol fuente se copiaron desde la \tech{Raspberry} dos archivos importantes: la configuración real del \tech{kernel} en ejecución y el archivo \texttt{Module.symvers}. El primero define las opciones con las que fue construido el \tech{kernel}; el segundo contiene la información de símbolos y versiones requerida por \texttt{modpost}.
+
+\begin{codebox}[language=bash]
+$ cd ~/college/computer_systems/labs/TP5-Device-Drivers
+
+$ scp gastpi@100.102.115.33:/boot/config-6.12.34+rpt-rpi-v8 \
+>   .kernel-source/linux-6.12.34-rpt/.config
+
+$ scp gastpi@100.102.115.33:/usr/src/linux-headers-6.12.34+rpt-rpi-v8/Module.symvers \
+>   .kernel-source/linux-6.12.34-rpt/Module.symvers
+
+$ grep CONFIG_LOCALVERSION .kernel-source/linux-6.12.34-rpt/.config
+\end{codebox}
+
+La configuración contenía \texttt{CONFIG\_LOCALVERSION="-v8"}, que identifica la variante \tech{ARM64} del \tech{kernel}.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_05.png}
+	\caption{Copia de la configuración del kernel objetivo y de Module.symvers.}
+\end{figure}
+
+Luego se ejecutaron \texttt{olddefconfig} y \texttt{modules\_prepare}. Estas reglas generan los archivos derivados necesarios para compilar módulos externos. La ejecución se hizo en la PC \tech{x86\_64}, pero indicando \texttt{ARCH=arm64} y \texttt{CROSS\_COMPILE=aarch64-linux-gnu-}.
+
+\begin{codebox}[language=bash]
+$ cd ~/college/computer_systems/labs/TP5-Device-Drivers
+
+$ make -C .kernel-source/linux-6.12.34-rpt \
+>   ARCH=arm64 \
+>   CROSS_COMPILE=aarch64-linux-gnu- \
+>   olddefconfig
+
+$ make -C .kernel-source/linux-6.12.34-rpt \
+>   ARCH=arm64 \
+>   CROSS_COMPILE=aarch64-linux-gnu- \
+>   modules_prepare
+
+$ make -C .kernel-source/linux-6.12.34-rpt \
+>   ARCH=arm64 \
+>   CROSS_COMPILE=aarch64-linux-gnu- \
+>   kernelrelease
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_06.png}
+	\caption{Preparación inicial del árbol de kernel para compilar módulos externos.}
+\end{figure}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_07.png}
+	\caption{Finalización de modules\_prepare y primera verificación de kernelrelease.}
+\end{figure}
+
+\section{Ajuste del identificador de versión}
+
+La primera verificación devolvió \texttt{6.12.34-v8}, mientras que la \tech{Raspberry} ejecutaba \texttt{6.12.34+rpt-rpi-v8}. Para que el \texttt{vermagic} del módulo coincidiera con el \tech{kernel} objetivo, se ajustó el campo \texttt{EXTRAVERSION} del \texttt{Makefile} principal del árbol fuente.
+
+\begin{codebox}[language=bash]
+$ cd ~/college/computer_systems/labs/TP5-Device-Drivers
+$ grep -n "EXTRAVERSION" .kernel-source/linux-6.12.34-rpt/Makefile | head -1
+
+$ sed -i 's/^EXTRAVERSION =.*/EXTRAVERSION = +rpt-rpi/' \
+>   .kernel-source/linux-6.12.34-rpt/Makefile
+
+$ make -C .kernel-source/linux-6.12.34-rpt \
+>   ARCH=arm64 \
+>   CROSS_COMPILE=aarch64-linux-gnu- \
+>   kernelrelease
+\end{codebox}
+
+Luego de esta corrección, \texttt{kernelrelease} devolvió \texttt{6.12.34+rpt-rpi-v8}, igual que en la placa.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.82\textwidth]{img/cross_compilation_08.png}
+	\caption{Ajuste de EXTRAVERSION para igualar el kernelrelease de la Raspberry.}
+\end{figure}
+
+\section{Compilación y verificación del módulo}
+
+Con el árbol ya preparado, se compiló el \tech{driver} como módulo externo de \tech{Kbuild}. El \tech{Makefile} del proyecto recibe \texttt{ARCH}, \texttt{CROSS\_COMPILE} y \texttt{KDIR}; de esta forma, el mismo código fuente del \tech{driver} puede construirse contra el \tech{kernel} objetivo.
+
+\begin{codebox}[language=bash]
+$ cd ~/college/computer_systems/labs/TP5-Device-Drivers
+
+$ make -C driver clean \
+>   ARCH=arm64 \
+>   CROSS_COMPILE=aarch64-linux-gnu- \
+>   KDIR="$PWD/.kernel-source/linux-6.12.34-rpt"
+
+$ make -C driver \
+>   ARCH=arm64 \
+>   CROSS_COMPILE=aarch64-linux-gnu- \
+>   KDIR="$PWD/.kernel-source/linux-6.12.34-rpt"
+\end{codebox}
+
+Finalmente se verificó el módulo generado con \texttt{file}, \texttt{modinfo} y \texttt{readelf}. El resultado muestra que \texttt{ataquex86\_driver.ko} es un archivo \tech{ELF64} para \tech{AArch64}, y que su \texttt{vermagic} coincide con \texttt{6.12.34+rpt-rpi-v8}. Esta coincidencia confirma que la compilación cruzada fue realizada contra el \tech{kernel} correcto de la \tech{Raspberry Pi 3}.
+
+\begin{codebox}[language=bash]
+$ file driver/ataquex86_driver.ko
+$ modinfo driver/ataquex86_driver.ko | sed -n '1,25p'
+$ readelf -h driver/ataquex86_driver.ko | grep -E 'Class|Machine'
+\end{codebox}
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=0.92\textwidth]{img/cross_compilation_09.png}
+	\caption{Compilación cruzada final y verificación del módulo ARM64 generado.}
+\end{figure}

@@ -1,0 +1,278 @@
+\section{Planteo del módulo}
+
+El componente principal del trabajo es el módulo de \tech{kernel} \texttt{ataquex86\_driver.ko}. La idea de diseño fue que la aplicación de usuario no acceda directamente a los \tech{GPIO} de la \tech{Raspberry}, sino que interactúe con un dispositivo de caracteres normal. De esa forma, la frontera entre \tech{kernel space} y \tech{user space} queda bien definida, ya que el \tech{driver} se encarga de adquirir las señales físicas y la aplicación solamente lee o escribe sobre un archivo especial.
+
+El dispositivo expuesto se llama:
+
+\begin{codebox}
+/dev/ataquex86
+\end{codebox}
+
+Sobre ese archivo se definió un contrato simple. Una lectura devuelve la última muestra del canal activo en formato \texttt{timestamp,valor}; una escritura con \texttt{1} o \texttt{2} cambia el canal activo. Esta decisión permitió probar el \tech{driver} tanto con comandos de terminal como desde la aplicación web.
+
+\section{Estado interno del driver}
+
+Antes de registrar el dispositivo, el módulo define el estado que debe mantener mientras está cargado. Ese estado es pequeño y está directamente relacionado con el enunciado del trabajo:
+
+\begin{itemize}
+	\item El canal activo, que puede ser \tech{GPIO17} o \tech{GPIO27}.
+	\item Un \tech{timestamp} que se incrementa cada un segundo.
+	\item El último valor leído de cada entrada digital.
+	\item Un temporizador de \tech{kernel} para realizar el muestreo periódico.
+	\item Las estructuras necesarias para registrar el dispositivo de caracteres.
+\end{itemize}
+
+En el código, el canal seleccionado se guarda en \texttt{active\_channel}. Por defecto inicia en Canal 1, asociado a \tech{GPIO17}. Los valores de las entradas se almacenan en \texttt{gpio\_17\_value} y \texttt{gpio\_27\_value}. La aplicación de usuario no ve esas variables internas; solo ve el resultado textual entregado por \texttt{read()}.
+
+\begin{codebox}[language=C]
+static int active_channel = CHANNEL_GPIO_17;
+
+static unsigned long sample_timestamp = 0;
+
+static int gpio_17_value = 0;
+static int gpio_27_value = 0;
+
+static struct timer_list sample_timer;
+\end{codebox}
+
+Este bloque muestra que el \tech{driver} no guarda un historial completo de muestras. Solo mantiene la última lectura de cada pin y un contador de tiempo. El historial visible en la interfaz web se construye después en \tech{user space}, dentro de la aplicación.
+
+\section{Registro del dispositivo}
+
+El primer paso real del constructor del módulo es pedirle al \tech{kernel} un número de dispositivo. Para eso se usa \texttt{alloc\_chrdev\_region()}, que asigna dinámicamente el par \tech{major}/\tech{minor}. Se eligió registro dinámico para no depender de un número fijo ni entrar en conflicto con otros dispositivos del sistema.
+
+Luego el módulo crea una clase y un dispositivo visible desde \tech{user space}. Esto permite que el archivo especial \texttt{/dev/ataquex86} aparezca automáticamente, sin necesidad de crearlo manualmente con \texttt{mknod}. Finalmente se inicializa la estructura \texttt{cdev} y se asocia con la tabla de operaciones del dispositivo.
+
+El constructor realiza las tareas en este orden:
+
+\begin{itemize}
+	\item reserva el número de dispositivo con \texttt{alloc\_chrdev\_region()};
+	\item crea la clase \texttt{ataquex86\_class};
+	\item crea el dispositivo \texttt{ataquex86};
+	\item inicializa y registra la estructura \texttt{cdev};
+	\item configura \tech{GPIO17} y \tech{GPIO27} como entradas;
+	\item toma una primera muestra para evitar entregar valores sin inicializar;
+	\item configura y arranca el temporizador periódico.
+\end{itemize}
+
+El orden es importante porque cada paso depende del anterior. Si algo falla durante la inicialización, el código libera los recursos ya tomados antes de retornar el error. Esto evita dejar clases, dispositivos, \texttt{cdev} o \tech{GPIO} registrados parcialmente.
+
+\begin{codebox}[language=C]
+ret = alloc_chrdev_region(&device_number, 0, 1, DEVICE_NAME);
+
+device_class = class_create(CLASS_NAME);
+
+device = device_create(
+    device_class,
+    NULL,
+    device_number,
+    NULL,
+    DEVICE_NAME);
+
+cdev_init(&char_device, &ataquex86_fops);
+ret = cdev_add(&char_device, device_number, 1);
+\end{codebox}
+
+Ese fragmento corresponde al alta del dispositivo de caracteres. Primero se obtiene el número de dispositivo, después se crea la representación visible en \texttt{/dev} y finalmente se registra el \texttt{cdev} que conecta ese archivo con las operaciones del módulo.
+
+\section{Operaciones del dispositivo}
+
+La tabla \texttt{file\_operations} es el punto donde el \tech{kernel} conecta las operaciones de archivo con las funciones del módulo. Cada vez que un proceso abre, cierra, lee o escribe \texttt{/dev/ataquex86}, el \tech{kernel} invoca la función correspondiente de esta tabla.
+
+\begin{codebox}[language=C]
+static struct file_operations ataquex86_fops =
+    {
+        .owner = THIS_MODULE,
+        .open = ataquex86_open,
+        .release = ataquex86_release,
+        .read = ataquex86_read,
+        .write = ataquex86_write};
+\end{codebox}
+
+Las funciones \texttt{open()} y \texttt{release()} no necesitan reservar recursos adicionales para este trabajo. Se implementaron igualmente porque forman parte del ciclo normal de uso de un \tech{CDD} y porque dejan trazas en \texttt{dmesg}, útiles durante la validación. Las funciones centrales son \texttt{read()} y \texttt{write()}, ya que allí se implementa el contrato con la aplicación.
+
+\section{Configuración de GPIO}
+
+El enunciado pide sensar dos señales externas. En el \tech{driver}, esas señales se modelan como dos entradas digitales conectadas a \tech{GPIO17} y \tech{GPIO27}. La tabla siguiente resume el mapeo usado durante la prueba real:
+
+\begin{table}[H]
+\centering
+\begin{tabularx}{\textwidth}{L{2.2cm}L{3cm}L{4.2cm}Y}
+\toprule
+\textbf{Canal} & \textbf{GPIO BCM} & \textbf{GPIO global validado} & \textbf{Pin físico} \\
+\midrule
+Canal 1 & \tech{GPIO17} & \texttt{529} & \texttt{11} \\
+Canal 2 & \tech{GPIO27} & \texttt{539} & \texttt{13} \\
+\bottomrule
+\end{tabularx}
+\caption{Mapeo de GPIO utilizado en la Raspberry Pi 3.}
+\end{table}
+
+El módulo valida primero que los números de \tech{GPIO} sean válidos con \texttt{gpio\_is\_valid()}. Luego reserva cada línea con \texttt{gpio\_request()} y la configura como entrada con \texttt{gpio\_direction\_input()}. Si la configuración del segundo \tech{GPIO} falla, el primero se libera antes de devolver el error. Este detalle es importante porque un módulo de \tech{kernel} no puede asumir que el sistema limpiará automáticamente recursos reservados.
+
+\begin{codebox}[language=C]
+if (!gpio_is_valid(GPIO_CHANNEL_1) ||
+    !gpio_is_valid(GPIO_CHANNEL_2))
+{
+    return -EINVAL;
+}
+
+ret = gpio_request(GPIO_CHANNEL_1, "ataquex86_gpio17");
+ret = gpio_direction_input(GPIO_CHANNEL_1);
+
+ret = gpio_request(GPIO_CHANNEL_2, "ataquex86_gpio27");
+ret = gpio_direction_input(GPIO_CHANNEL_2);
+\end{codebox}
+
+El código completo agrega chequeos de error entre cada llamada. En el informe se muestra la secuencia principal para dejar clara la intención: validar, reservar y configurar cada línea como entrada.
+
+En la \tech{Raspberry} utilizada para la validación, el \tech{kernel} expone el controlador \tech{GPIO} con base global \texttt{512}. Por lo tanto, las líneas \tech{BCM GPIO17} y \tech{BCM GPIO27} aparecen para la API clásica de \tech{GPIO} como \texttt{512 + 17 = 529} y \texttt{512 + 27 = 539}. La primera carga del módulo permitió detectar este punto, porque intentar reservar directamente las líneas globales \texttt{17} y \texttt{27} no correspondía al controlador real de la placa. Luego de corregir el mapeo, el módulo cargó correctamente.
+
+\section{Adquisición de muestras}
+
+La lectura física de los pines se concentra en una función pequeña:
+
+\begin{codebox}[language=C]
+static void update_samples(void)
+{
+    gpio_17_value = gpio_get_value(GPIO_CHANNEL_1);
+    gpio_27_value = gpio_get_value(GPIO_CHANNEL_2);
+}
+\end{codebox}
+
+Separar esta operación ayuda a mantener ordenado el \tech{driver}. La función no decide qué canal está activo ni formatea la salida para usuario; solo actualiza el estado interno con el último valor disponible de cada entrada. Después, \texttt{read()} selecciona cuál de esos valores debe entregar.
+
+El muestreo periódico se implementa con \texttt{timer\_list}. Cada vez que vence el temporizador, el \tech{callback} incrementa el \tech{timestamp}, actualiza ambas señales y programa el próximo vencimiento para dentro de un segundo:
+
+\begin{codebox}[language=C]
+static void sample_timer_callback(struct timer_list *t)
+{
+    sample_timestamp++;
+
+    update_samples();
+
+    mod_timer(
+        &sample_timer,
+        jiffies + msecs_to_jiffies(1000));
+}
+\end{codebox}
+
+Con este enfoque, la adquisición queda dentro del \tech{kernel} y no depende de que la aplicación lea exactamente una vez por segundo. La aplicación consume el último valor disponible, mientras que el módulo mantiene el ritmo de muestreo pedido por el enunciado.
+
+El temporizador se crea durante la inicialización del módulo. Antes de arrancarlo, el \tech{driver} toma una primera muestra para que la primera lectura desde \texttt{/dev/ataquex86} ya tenga un valor definido:
+
+\begin{codebox}[language=C]
+update_samples();
+
+timer_setup(
+    &sample_timer,
+    sample_timer_callback,
+    0);
+
+mod_timer(
+    &sample_timer,
+    jiffies + msecs_to_jiffies(1000));
+\end{codebox}
+
+\section{Lectura del dispositivo}
+
+Cuando un proceso ejecuta \texttt{cat /dev/ataquex86}, o cuando la aplicación web abre y lee el dispositivo, el \tech{kernel} invoca \texttt{ataquex86\_read()}. Esa función toma el canal activo, selecciona el último valor muestreado y arma una respuesta textual.
+
+El formato de salida es:
+
+\begin{codebox}
+timestamp,valor
+\end{codebox}
+
+Por ejemplo, si el temporizador ya avanzó 42 segundos y el canal activo está en nivel alto, la lectura devuelve:
+
+\begin{codebox}
+42,1
+\end{codebox}
+
+La selección del valor se hace a partir del canal activo:
+
+\begin{codebox}[language=C]
+if (active_channel == CHANNEL_GPIO_17)
+{
+    selected_value = gpio_17_value;
+}
+else
+{
+    selected_value = gpio_27_value;
+}
+
+message_length = scnprintf(
+    message,
+    sizeof(message),
+    "%lu,%d\n",
+    sample_timestamp,
+    selected_value);
+\end{codebox}
+
+Para copiar el mensaje hacia \tech{user space} se usa \texttt{simple\_read\_from\_buffer()}:
+
+\begin{codebox}[language=C]
+return simple_read_from_buffer(
+    user_buffer,
+    length,
+    offset,
+    message,
+    message_length);
+\end{codebox}
+
+Este \tech{helper} del \tech{kernel} maneja correctamente el tamaño solicitado por el usuario y el offset de lectura. Este punto fue revisado durante el desarrollo porque una versión previa copiaba el mensaje completo sin atender correctamente al tamaño pedido desde \tech{user space}. La versión final delega esa lógica en una función estándar del \tech{kernel}.
+
+\section{Escritura y selección de canal}
+
+La operación \texttt{write()} implementa el cambio de canal. El módulo copia un texto breve desde \tech{user space} con \texttt{copy\_from\_user()} y revisa el primer carácter recibido. Si recibe \texttt{1}, selecciona \tech{GPIO17}; si recibe \texttt{2}, selecciona \tech{GPIO27}; cualquier otro valor se considera inválido y devuelve \texttt{-EINVAL}.
+
+\begin{codebox}[language=C]
+if (copy_from_user(kernel_buffer, user_buffer, length) != 0)
+    return -EFAULT;
+
+kernel_buffer[length] = '\0';
+
+if (kernel_buffer[0] == '1')
+{
+    active_channel = CHANNEL_GPIO_17;
+}
+else if (kernel_buffer[0] == '2')
+{
+    active_channel = CHANNEL_GPIO_27;
+}
+else
+{
+    return -EINVAL;
+}
+\end{codebox}
+
+Este comportamiento puede probarse directamente desde una terminal:
+
+\begin{codebox}[language=bash]
+echo 1 > /dev/ataquex86
+cat /dev/ataquex86
+
+echo 2 > /dev/ataquex86
+cat /dev/ataquex86
+\end{codebox}
+
+La aplicación web usa exactamente el mismo mecanismo. Cuando el usuario cambia entre Canal 1 y Canal 2 desde la interfaz, la aplicación escribe el número correspondiente sobre \texttt{/dev/ataquex86}. El \tech{driver} no necesita conocer la existencia del navegador; solo recibe una escritura sobre el dispositivo.
+
+\section{Liberación de recursos}
+
+El destructor del módulo realiza el camino inverso del constructor. Primero detiene el temporizador con \texttt{del\_timer\_sync()}, para asegurar que el \tech{callback} no vuelva a ejecutarse mientras se están liberando recursos. Luego libera los \tech{GPIO}, elimina el \texttt{cdev}, destruye el dispositivo, destruye la clase y libera el rango \tech{major}/\tech{minor}.
+
+\begin{codebox}[language=C]
+static void __exit ataquex86_exit(void)
+{
+    del_timer_sync(&sample_timer);
+    release_gpios();
+    cdev_del(&char_device);
+    device_destroy(device_class, device_number);
+    class_destroy(device_class);
+    unregister_chrdev_region(device_number, 1);
+}
+\end{codebox}
+
+Esta simetría es una parte importante del diseño. A diferencia de una aplicación de usuario, un módulo de \tech{kernel} queda integrado al sistema operativo mientras está cargado. Si no libera correctamente sus recursos, puede dejar referencias inválidas, dispositivos fantasma o líneas \tech{GPIO} ocupadas para futuras pruebas.
