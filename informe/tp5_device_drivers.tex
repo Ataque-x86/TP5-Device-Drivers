@@ -1,0 +1,39 @@
+\documentclass[12pt, a4paper, openany]{book}
+
+\input{librerias.tex}
+
+\begin{document}
+
+	\input{introduccion/portada.tex}
+	\begingroup
+	\pagestyle{plain}
+	\tableofcontents
+	\thispagestyle{plain}
+	\endgroup
+	\newpage
+
+	\chapter{Introducción}
+	\input{capitulos/introduccion.tex}
+
+	\chapter{Objetivos y alcance}
+	\input{capitulos/objetivos.tex}
+
+	\chapter{Diseño general del sistema}
+	\input{capitulos/arquitectura.tex}
+
+	\chapter{Character Device Driver}
+	\input{capitulos/driver.tex}
+
+	\chapter{Aplicación de usuario}
+	\input{capitulos/aplicacion.tex}
+
+	\chapter{Compilación cruzada}
+	\input{capitulos/cross_compilation.tex}
+
+	\chapter{Verificación experimental}
+	\input{capitulos/verificacion.tex}
+
+	\chapter{Conclusiones}
+	\input{capitulos/conclusiones.tex}
+
+\end{document}

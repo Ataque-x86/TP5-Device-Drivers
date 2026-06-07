@@ -1,0 +1,24 @@
+\section{Objetivo del enunciado}
+
+El  objetivo de este trabajo práctico es diseñar y construir un \tech{CDD} que permita sensar dos señales externas de una Raspberry Pi cada \SI{1}{\second}. Luego, una aplicación a nivel de usuario debe leer una de esas señales y graficarla en función del tiempo. La aplicación también debe poder indicarle al \tech{CDD} cuál de las dos señales leer. Además, se establece que cuando se cambia de señal, el gráfico debe reiniciarse y acomodarse a la nueva medición.
+
+\section{Alcance implementado}
+
+El proyecto desarrollado implementa los siguientes puntos:
+
+\begin{itemize}
+	\item Creación de un módulo de kernel \texttt{.ko}.
+	\item Registro dinámico de major/minor para un dispositivo de caracteres.
+	\item Creación del archivo especial en \texttt{/dev}.
+	\item Implementación de operaciones \texttt{open()}, \texttt{release()}, \texttt{read()} y \texttt{write()}.
+	\item Lectura periódica de dos \tech{GPIO} digitales cada \SI{1}{\second}.
+	\item Selección de canal mediante escritura sobre el dispositivo.
+	\item Aplicación web en \tech{Python}/\tech{Flask} para graficar la señal seleccionada.
+	\item \tech{Docker} para aislar la ejecución de la aplicación de usuario.
+	\item \tech{Makefile} preparado para la compilación cruzada \tech{ARM}.
+	\item Validación real sobre una \tech{Raspberry Pi 3} con \tech{kernel} \texttt{6.12.34+rpt-rpi-v8}.
+\end{itemize}
+
+\section{Decisiones de diseño}
+
+El contrato entre el driver y la aplicación se mantuvo deliberadamente simple: una lectura devuelve un resultado en formato \texttt{timestamp,valor}, y una escritura con \texttt{1} o \texttt{2} selecciona el canal activo. Esta decisión de diseño hace que la aplicación de usuario no dependa de detalles internos del driver.

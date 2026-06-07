@@ -1,0 +1,49 @@
+\section{Aplicación Flask}
+
+La aplicación de usuario se implementó en \tech{Python} usando \tech{Flask}. Su objetivo es leer periódicamente \texttt{/dev/ataquex86}, mantener un \tech{buffer} de muestras y servir una interfaz web que permita visualizar el estado de la señal.
+
+La aplicación define los dos canales disponibles:
+
+\begin{codebox}[language=Python]
+CHANNELS = {
+    1: {"id": 1, "name": "Canal 1", "gpio": "GPIO17"},
+    2: {"id": 2, "name": "Canal 2", "gpio": "GPIO27"},
+}
+\end{codebox}
+
+La lectura real del driver se realiza abriendo el dispositivo como archivo de texto, leyendo el contenido y separando el timestamp del valor:
+
+\begin{codebox}[language=Python]
+with open(DEVICE, "r", encoding="utf-8") as dev:
+    raw_data = dev.read().strip()
+
+timestamp, value = raw_data.split(",")
+\end{codebox}
+
+\section{Hilo de adquisición}
+
+La adquisición en \tech{user space} se ejecuta en un hilo separado. Cada segundo intenta leer una muestra del \tech{driver}, la agrega a un \tech{buffer} de tamaño máximo 60 y actualiza el estado global de la aplicación.
+
+Si la lectura falla, por ejemplo porque el dispositivo todavía no existe o el módulo no está cargado, la aplicación marca el dispositivo como offline y registra el error en una lista de eventos. Esto permite que la interfaz web muestre el problema sin finalizar el proceso.
+
+\section{Interfaz web}
+
+La interfaz web fue diseñada como una consola técnica de telemetría embebida. Muestra el canal activo, la señal muestrada, el estado del dispositivo, el valor actual, el \tech{buffer} de muestras y un registro de eventos.
+
+El usuario puede alternar entre Canal 1 y Canal 2. Cuando se cambia de canal, la aplicación escribe el nuevo identificador en \texttt{/dev/ataquex86} y reinicia el \tech{buffer} local de muestras para que el gráfico de la nueva señal no quede mezclado con el anterior.
+
+\begin{figure}[H]
+	\centering
+	\includegraphics[width=\textwidth]{img/interfaz.jpeg}
+	\caption{Interfaz web ejecutándose sobre la Raspberry Pi 3.}
+\end{figure}
+
+\section{Docker}
+
+También se preparó una configuración \tech{Docker} para ejecutar la aplicación de usuario con sus dependencias aisladas. El contenedor monta el dispositivo del \tech{host}:
+
+\begin{codebox}
+/dev/ataquex86:/dev/ataquex86
+\end{codebox}
+
+Esto permite ejecutar \tech{Flask} dentro del contenedor mientras el módulo permanece cargado en el \tech{kernel} del sistema anfitrión o de la \tech{Raspberry}.
